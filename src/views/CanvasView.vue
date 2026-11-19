@@ -1,10 +1,10 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ConnectionMode, MarkerType, VueFlow, useVueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
-import { Table2 } from '@lucide/vue'
+import { FilePlus2, FolderOpen, Table2 } from '@lucide/vue'
 
 import TopBar from '../components/TopBar.vue'
 import InspectorPanel from '../components/InspectorPanel.vue'
@@ -31,14 +31,25 @@ const { findNode, screenToFlowCoordinate, fitView } = useVueFlow(FLOW_ID)
 const wrapper = ref(null)
 
 // ------------------------------------------------------------------ store -> Vue Flow mapping
+const isGroup = (s) => s.shape === 'group'
+
 const nodes = computed(() => [
+  // Frames first and far behind everything (+1000 elevation on select still keeps them below).
+  ...diagram.shapes.filter(isGroup).map((s) => ({
+    id: s.id,
+    type: 'flow',
+    position: { x: s.position.x, y: s.position.y },
+    selected: diagram.isSelected('shape', s.id),
+    zIndex: -1001,
+    class: 'rg-group-node',
+  })),
   ...diagram.tables.map((t) => ({
     id: t.id,
     type: 'table',
     position: { x: t.position.x, y: t.position.y },
     selected: diagram.isSelected('table', t.id),
   })),
-  ...diagram.shapes.map((s) => ({
+  ...diagram.shapes.filter((s) => !isGroup(s)).map((s) => ({
     id: s.id,
     type: 'flow',
     position: { x: s.position.x, y: s.position.y },
@@ -106,17 +117,67 @@ function isValidConnection(c) {
   return Boolean(bothTables || bothShapes)
 }
 
-const onNodeDragStart = () => diagram.checkpoint()
+// Dragging a frame carries every node whose centre lies inside it.
+let frameDrag = null
+
+function nodeCenter(id) {
+  const n = findNode(id)
+  if (!n) return null
+  return { x: n.position.x + (n.dimensions.width || 0) / 2, y: n.position.y + (n.dimensions.height || 0) / 2 }
+}
+
+function onNodeDragStart({ node }) {
+  diagram.checkpoint()
+  frameDrag = null
+  const frame = diagram.shapeById(node.id)
+  if (!frame || frame.shape !== 'group') return
+  const { x, y } = frame.position
+  const inside = [...diagram.tables, ...diagram.shapes]
+    .filter((item) => item.id !== frame.id)
+    .filter((item) => {
+      const c = nodeCenter(item.id)
+      return c && c.x >= x && c.x <= x + frame.width && c.y >= y && c.y <= y + frame.height
+    })
+  frameDrag = {
+    id: frame.id,
+    origin: { x, y },
+    children: inside.map((item) => ({ id: item.id, start: { ...findNode(item.id).position } })),
+  }
+}
+
+function onNodeDrag({ node }) {
+  if (!frameDrag || node.id !== frameDrag.id) return
+  const dx = node.position.x - frameDrag.origin.x
+  const dy = node.position.y - frameDrag.origin.y
+  for (const child of frameDrag.children) {
+    const n = findNode(child.id)
+    if (n) n.position = { x: child.start.x + dx, y: child.start.y + dy }
+  }
+}
+
 function onNodeDragStop({ nodes: moved }) {
   for (const n of moved) diagram.moveNode(n.id, n.position)
+  if (frameDrag) {
+    for (const child of frameDrag.children) {
+      const n = findNode(child.id)
+      if (n) diagram.moveNode(child.id, n.position)
+    }
+    frameDrag = null
+  }
 }
 
 const onNodeClick = ({ node }) => diagram.select(node.type === 'table' ? 'table' : 'shape', node.id)
 const onEdgeClick = ({ edge }) => diagram.select(edge.type === 'relation' ? 'relationship' : 'connector', edge.id)
 const onPaneClick = () => diagram.clearSelection()
 
-const minimapColor = (node) =>
-  node.type === 'table' ? diagram.tableById(node.id)?.color ?? '#6366f1' : diagram.shapeById(node.id)?.color ?? '#0ea5e9'
+function minimapColor(node) {
+  if (node.type === 'table') return diagram.tableById(node.id)?.color ?? '#6366f1'
+  const s = diagram.shapeById(node.id)
+  if (!s) return '#0ea5e9'
+  if (s.shape === 'group') return `${s.color}22`
+  if (s.shape === 'text') return 'transparent'
+  return s.color
+}
 
 // ------------------------------------------------------------------ insert helpers
 /** Flow-space coordinate of the visible canvas centre. */
@@ -136,9 +197,12 @@ function addTable() {
   ui.inspectorOpen = true
 }
 
+const SHAPE_OFFSETS = { group: { x: 260, y: 170 }, text: { x: 150, y: 50 }, sticky: { x: 90, y: 80 }, actor: { x: 45, y: 60 } }
+
 function addShape(kind) {
   const c = viewportCenter()
-  diagram.addShape(kind, { x: c.x - 80 + jitter(), y: c.y - 35 + jitter() })
+  const o = SHAPE_OFFSETS[kind] ?? { x: 80, y: 35 }
+  diagram.addShape(kind, { x: c.x - o.x + jitter(), y: c.y - o.y + jitter() })
 }
 
 async function onImport(parsed, options) {
@@ -178,10 +242,27 @@ function onKeydown(e) {
     addTable()
   } else if (!mod && key === 's') {
     addShape('process')
+  } else if (!mod && key === 'n') {
+    addShape('sticky')
+  } else if (!mod && key === 'h') {
+    addShape('text')
+  } else if (!mod && key === 'f') {
+    addShape('group')
+  } else if (!mod && key === 'u') {
+    addShape('actor')
   }
 }
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+
+// Re-fit the viewport after "New Project" / "Open File".
+watch(
+  () => project.loadSeq,
+  async () => {
+    await nextTick()
+    setTimeout(() => fitView({ padding: 0.2, duration: 300, maxZoom: 1 }), 80)
+  },
+)
 </script>
 
 <template>
@@ -210,6 +291,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         class="h-full w-full"
         @connect="onConnect"
         @node-drag-start="onNodeDragStart"
+        @node-drag="onNodeDrag"
         @node-drag-stop="onNodeDragStop"
         @node-click="onNodeClick"
         @edge-click="onEdgeClick"
@@ -245,8 +327,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       <div v-if="!diagram.tables.length && !diagram.shapes.length" class="pointer-events-none absolute inset-0 grid place-items-center">
         <div class="text-center text-zinc-400">
           <Table2 class="mx-auto mb-3 size-10 opacity-50" />
-          <p class="text-sm font-medium">Your canvas is empty</p>
-          <p class="mt-1 text-xs">Press <kbd class="rounded border px-1">T</kbd> to add a table or use <b>Import SQL</b>.</p>
+          <template v-if="!project.isActive">
+            <p class="text-sm font-medium">No project open</p>
+            <p class="mt-1 text-xs">Create a new project or open an existing diagram file.</p>
+            <div class="pointer-events-auto mt-4 flex justify-center gap-2">
+              <button class="btn btn-primary" @click="project.newProject('blank')"><FilePlus2 class="size-3.5" /> New Project</button>
+              <button class="btn btn-outline" @click="ui.projectOpen = true"><FolderOpen class="size-3.5" /> Open File…</button>
+            </div>
+          </template>
+          <template v-else>
+            <p class="text-sm font-medium">Your canvas is empty</p>
+            <p class="mt-1 text-xs">
+              Press <kbd class="rounded border px-1">T</kbd> table · <kbd class="rounded border px-1">S</kbd> shape ·
+              <kbd class="rounded border px-1">N</kbd> sticky · <kbd class="rounded border px-1">H</kbd> text ·
+              <kbd class="rounded border px-1">F</kbd> frame, or use <b>Import SQL</b>.
+            </p>
+          </template>
         </div>
       </div>
 

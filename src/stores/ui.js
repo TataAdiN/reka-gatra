@@ -18,7 +18,8 @@ export const useUiStore = defineStore('ui', () => {
   const inspectorOpen = ref(true)
   const exportOpen = ref(false)
   const importOpen = ref(false)
-  const projectOpen = ref(false)
+  /** Opened on every launch so the user explicitly creates or opens a project. */
+  const projectOpen = ref(true)
 
   /** @type {import('vue').Ref<Array<{id:number, message:string, kind:'success'|'error'|'info'}>>} */
   const toasts = ref([])

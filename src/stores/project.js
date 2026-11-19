@@ -1,159 +1,131 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useDiagramStore } from './diagram'
 import { useUiStore } from './ui'
+import { createSampleDiagram } from './sample.js'
 import { downloadText } from '../utils/generators.mjs'
 
+const UNTITLED = 'Untitled Diagram.json'
+const JSON_PICKER_TYPES = [{ description: 'Reka Gatra Diagram (*.json)', accept: { 'application/json': ['.json'] } }]
+const now = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/**
+ * File/project lifecycle (like app.diagrams.net):
+ *  - every launch starts with no project and no linked file
+ *  - "New Project" / "Open File" are explicit user actions
+ *  - Ctrl+S overwrites the linked file silently; only prompts when no file is linked yet
+ */
 export const useProjectStore = defineStore('project', () => {
   const diagram = useDiagramStore()
   const ui = useUiStore()
 
-  /** @type {import('vue').Ref<any>} Native FileSystemFileHandle if opened/saved via File System Access API */
+  /** Native FileSystemFileHandle when opened/saved through the File System Access API. */
   const fileHandle = ref(null)
-  const fileName = ref('Untitled Diagram.json')
-  const hasUnsavedChanges = ref(false)
+  const fileName = ref(UNTITLED)
+  /** True once the user created or opened a project in this session. */
+  const isActive = ref(false)
   const isSaving = ref(false)
   const lastSavedAt = ref(null)
+  /** Incremented whenever a diagram is replaced (new/open) so the canvas can re-fit the view. */
+  const loadSeq = ref(0)
 
-  // Track diagram mutations to indicate unsaved state
-  let initialized = false
-  watch(
-    () => [diagram.tables, diagram.shapes, diagram.relationships, diagram.connectors],
-    () => {
-      if (!initialized) {
-        initialized = true
-        return
-      }
-      hasUnsavedChanges.value = true
-    },
-    { deep: true },
-  )
+  // Dirty tracking: compare the current diagram with the last saved/opened snapshot.
+  const currentSnapshot = computed(() => JSON.stringify(diagram.toJSON()))
+  const savedSnapshot = ref(currentSnapshot.value)
+  const hasUnsavedChanges = computed(() => currentSnapshot.value !== savedSnapshot.value)
+  const markClean = () => (savedSnapshot.value = currentSnapshot.value)
+
+  // Drawing without choosing "New Project" implicitly starts an untitled project.
+  watch(hasUnsavedChanges, (dirty) => { if (dirty) isActive.value = true })
+
+  const supportsFsAccess = typeof window !== 'undefined' && 'showSaveFilePicker' in window
+
+  async function writeHandle(handle, content) {
+    const writable = await handle.createWritable()
+    await writable.write(content)
+    await writable.close()
+  }
 
   /**
-   * Save the current diagram.
-   * If a FileSystemFileHandle is already linked (existing file was opened or previously saved),
-   * it writes directly to that file without creating a new file or prompting.
-   * If no file handle exists, it prompts once via showSaveFilePicker (or fallback download).
+   * Saves the diagram. Overwrites the linked file when there is one (no prompt, no new file);
+   * otherwise asks once for a location and links that file for subsequent saves.
    */
   async function saveFile({ forceSaveAs = false } = {}) {
     if (isSaving.value) return false
     isSaving.value = true
-    const jsonContent = JSON.stringify(diagram.toJSON(), null, 2)
+    const content = JSON.stringify(diagram.toJSON(), null, 2)
 
     try {
-      // 1. Direct overwrite if an existing file handle is already active
-      if (fileHandle.value && !forceSaveAs && typeof fileHandle.value.createWritable === 'function') {
-        const writable = await fileHandle.value.createWritable()
-        await writable.write(jsonContent)
-        await writable.close()
-
-        hasUnsavedChanges.value = false
-        lastSavedAt.value = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        ui.toast(`Saved changes to "${fileName.value}"`, 'success')
-        return true
-      }
-
-      // 2. Browser supports File System Access API (showSaveFilePicker)
-      if ('showSaveFilePicker' in window) {
-        const base = fileName.value && fileName.value !== 'Untitled Diagram.json'
-          ? fileName.value.replace(/\.json$/i, '')
-          : 'diagram'
-
+      if (fileHandle.value && !forceSaveAs) {
+        await writeHandle(fileHandle.value, content)
+        ui.toast(`Saved "${fileName.value}"`)
+      } else if (supportsFsAccess) {
         const handle = await window.showSaveFilePicker({
-          suggestedName: `${base}.json`,
-          types: [
-            {
-              description: 'Reka Gatra Diagram (*.json)',
-              accept: { 'application/json': ['.json'] },
-            },
-          ],
+          suggestedName: fileName.value === UNTITLED ? 'diagram.json' : fileName.value,
+          types: JSON_PICKER_TYPES,
         })
-
-        const writable = await handle.createWritable()
-        await writable.write(jsonContent)
-        await writable.close()
-
+        await writeHandle(handle, content)
         fileHandle.value = handle
         fileName.value = handle.name
-        hasUnsavedChanges.value = false
-        lastSavedAt.value = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        ui.toast(`Saved to "${handle.name}"`, 'success')
-        return true
+        ui.toast(`Saved to "${handle.name}"`)
+      } else {
+        // Browsers without File System Access API (Firefox/Safari) can only download.
+        const name = fileName.value === UNTITLED ? 'diagram.json' : fileName.value
+        downloadText(name, content, 'application/json')
+        fileName.value = name
+        ui.toast(`Downloaded "${name}" (direct overwrite needs Chrome/Edge)`, 'info', 3500)
       }
-
-      // 3. Fallback for browsers without File System Access API
-      const fallbackName = fileName.value || 'diagram.json'
-      downloadText(fallbackName, jsonContent, 'application/json')
-      hasUnsavedChanges.value = false
-      lastSavedAt.value = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      ui.toast(`Downloaded "${fallbackName}"`, 'success')
+      isActive.value = true
+      lastSavedAt.value = now()
+      markClean()
       return true
     } catch (err) {
-      if (err.name === 'AbortError') {
-        // User cancelled file dialog, do not show error
-        return false
-      }
+      if (err?.name === 'AbortError') return false
       console.error('Save failed:', err)
-      ui.toast(`Failed to save: ${err.message || 'Unknown error'}`, 'error')
+      ui.toast(`Failed to save: ${err?.message || 'Unknown error'}`, 'error')
       return false
     } finally {
       isSaving.value = false
     }
   }
 
-  /**
-   * Open an existing diagram file.
-   * Preserves FileSystemFileHandle so subsequent Ctrl+S operations will overwrite this file directly.
-   */
-  async function openFile() {
-    try {
-      if ('showOpenFilePicker' in window) {
-        const [handle] = await window.showOpenFilePicker({
-          types: [
-            {
-              description: 'Reka Gatra Diagram (*.json)',
-              accept: { 'application/json': ['.json'] },
-            },
-          ],
-          multiple: false,
-        })
-
-        const file = await handle.getFile()
-        const text = await file.text()
-        const parsed = JSON.parse(text)
-
-        diagram.load(parsed)
-        fileHandle.value = handle
-        fileName.value = handle.name
-        hasUnsavedChanges.value = false
-        lastSavedAt.value = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        ui.toast(`Opened "${handle.name}"`, 'success')
-        return true
-      }
-    } catch (err) {
-      if (err.name === 'AbortError') return false
-      console.error('Open file error:', err)
-      ui.toast('Failed to open file', 'error')
-      return false
-    }
-
-    return false
+  function confirmDiscard() {
+    return !hasUnsavedChanges.value || confirm('You have unsaved changes. Discard them?')
   }
 
-  /**
-   * Fallback loader for standard <input type="file">
-   */
-  async function loadFromFileObject(file) {
-    if (!file) return false
+  function applyLoaded(data, name, handle = null) {
+    diagram.replaceAll(data)
+    loadSeq.value++
+    fileHandle.value = handle
+    fileName.value = name
+    isActive.value = true
+    lastSavedAt.value = now()
+    markClean()
+  }
+
+  /** Opens a diagram through the native picker and links it for Ctrl+S. */
+  async function openFile() {
+    if (!confirmDiscard()) return false
     try {
-      const text = await file.text()
-      const parsed = JSON.parse(text)
-      diagram.load(parsed)
-      fileHandle.value = null
-      fileName.value = file.name
-      hasUnsavedChanges.value = false
-      lastSavedAt.value = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      ui.toast(`Opened "${file.name}"`, 'success')
+      const [handle] = await window.showOpenFilePicker({ types: JSON_PICKER_TYPES, multiple: false })
+      const data = JSON.parse(await (await handle.getFile()).text())
+      applyLoaded(data, handle.name, handle)
+      ui.toast(`Opened "${handle.name}"`)
+      return true
+    } catch (err) {
+      if (err?.name === 'AbortError') return false
+      console.error('Open file error:', err)
+      ui.toast('Failed to open file (is it a valid diagram .json?)', 'error')
+      return false
+    }
+  }
+
+  /** Fallback loader for a plain <input type="file"> (no direct overwrite possible). */
+  async function loadFromFileObject(file) {
+    if (!file || !confirmDiscard()) return false
+    try {
+      applyLoaded(JSON.parse(await file.text()), file.name, null)
+      ui.toast(`Opened "${file.name}"`)
       return true
     } catch (err) {
       console.error('Load error:', err)
@@ -162,23 +134,40 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  /**
+   * Starts a fresh, unlinked project.
+   * @param {'blank'|'sample'} template
+   */
+  function newProject(template = 'blank') {
+    if (!confirmDiscard()) return false
+    diagram.replaceAll(template === 'sample' ? createSampleDiagram() : {})
+    loadSeq.value++
+    fileHandle.value = null
+    fileName.value = UNTITLED
+    isActive.value = true
+    lastSavedAt.value = null
+    markClean()
+    ui.toast(template === 'sample' ? 'New project from sample template' : 'New blank project')
+    return true
+  }
+
+  /** Unlinks the current file (e.g. after clearing the canvas). */
   function resetFile() {
     fileHandle.value = null
-    fileName.value = 'Untitled Diagram.json'
-    hasUnsavedChanges.value = false
+    fileName.value = UNTITLED
     lastSavedAt.value = null
   }
 
+  // Warn before closing/reloading the tab with unsaved work (there is no auto-restore).
+  window.addEventListener('beforeunload', (e) => {
+    if (hasUnsavedChanges.value) {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+  })
+
   return {
-    fileHandle,
-    fileName,
-    hasUnsavedChanges,
-    isSaving,
-    lastSavedAt,
-    saveFile,
-    openFile,
-    loadFromFileObject,
-    resetFile,
+    fileHandle, fileName, isActive, loadSeq, isSaving, lastSavedAt, hasUnsavedChanges, supportsFsAccess,
+    saveFile, openFile, loadFromFileObject, newProject, resetFile,
   }
 })
-

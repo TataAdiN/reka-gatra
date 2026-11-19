@@ -36,6 +36,12 @@ body {
   border-radius: 0;
 }
 
+/* Frames: only their title bar / resize grip are interactive (see FlowNode.vue). */
+.vue-flow__node.rg-group-node {
+  pointer-events: none !important;
+  cursor: default;
+}
+
 .vue-flow__handle {
   width: 9px;
   height: 9px;

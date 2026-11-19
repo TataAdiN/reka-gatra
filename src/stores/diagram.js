@@ -1,9 +1,8 @@
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { createColumn, createShape, createTable } from '../types/diagram.mjs'
 import { uid } from '../utils/id.mjs'
 import { resolveForeignKeys } from '../utils/sqlParser.mjs'
-import { createSampleDiagram } from './sample.js'
 
 const STORAGE_KEY = 'reka-gatra:diagram'
 const HISTORY_LIMIT = 100
@@ -346,19 +345,18 @@ export const useDiagramStore = defineStore('diagram', () => {
     clearSelection()
   }
 
-  // ---------------------------------------------------------------- persistence
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    load(saved ? JSON.parse(saved) : createSampleDiagram(), { undoable: false })
-  } catch {
-    load(createSampleDiagram(), { undoable: false })
+  /** Replaces the whole diagram and wipes undo/redo (used by "New Project" / "Open File"). */
+  function replaceAll(data = {}) {
+    restore(JSON.stringify(data))
+    past.value = []
+    future.value = []
+    clearSelection()
   }
 
-  let saveTimer
-  watch([tables, shapes, relationships, connectors], () => {
-    clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(toJSON())), 300)
-  }, { deep: true })
+  // ---------------------------------------------------------------- startup
+  // Every launch starts with a clean canvas and no linked file; the user must
+  // explicitly create a new project or open an existing file.
+  localStorage.removeItem(STORAGE_KEY) // drop data from older auto-restore builds
 
   return {
     tables, shapes, relationships, connectors, selection,
@@ -370,7 +368,7 @@ export const useDiagramStore = defineStore('diagram', () => {
     addShape, duplicateShape, removeShape,
     connect, removeRelationship, swapRelationship, removeConnector,
     moveNode, removeSelected, duplicateSelected,
-    importParsed, toJSON, load, clearAll,
+    importParsed, toJSON, load, clearAll, replaceAll,
   }
 })
 
