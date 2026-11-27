@@ -149,6 +149,10 @@ npm run preview
 | <kbd>Ctrl</kbd> + <kbd>S</kbd> | Simpan file diagram (*Auto-save / overwrite* ke file yang sedang dibuka tanpa membuat file baru) |
 | <kbd>T</kbd> | Tambah Table Node baru di tengah kanvas |
 | <kbd>S</kbd> | Tambah Flow Shape baru di tengah kanvas |
+| <kbd>U</kbd> | Tambah shape Person / User |
+| <kbd>N</kbd> | Tambah Sticky Note |
+| <kbd>H</kbd> | Tambah Text Block (heading + paragraf) |
+| <kbd>F</kbd> | Tambah Frame / Group untuk membatasi konteks alur |
 | <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Urungkan aksi (*Undo*) |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd> | Ulangi aksi (*Redo*) |
 | <kbd>Ctrl</kbd> + <kbd>D</kbd> | Duplikasi node tabel atau shape yang sedang dipilih |
