@@ -106,7 +106,7 @@ function addColumn() {
       >{{ table.tableName }}</span>
 
       <!-- Pinned quick actions -->
-      <div class="nodrag flex items-center opacity-60 transition-opacity group-hover/table:opacity-100" :class="{ 'opacity-100': selected }">
+      <div class="rg-export-hide nodrag flex items-center opacity-60 transition-opacity group-hover/table:opacity-100" :class="{ 'opacity-100': selected }">
         <button class="node-action" title="Copy SQL" @click.stop="copyTable('sql', table)">
           <Database class="size-3.5" />
         </button>
@@ -169,7 +169,7 @@ function addColumn() {
       </div>
 
       <button
-        class="nodrag flex h-7 w-full items-center gap-1.5 px-3 text-[11px] text-zinc-400 opacity-0 transition hover:text-indigo-500 group-hover/table:opacity-100"
+        class="rg-export-hide nodrag flex h-7 w-full items-center gap-1.5 px-3 text-[11px] text-zinc-400 opacity-0 transition hover:text-indigo-500 group-hover/table:opacity-100"
         :class="{ 'opacity-100': selected }"
         @click.stop="addColumn"
       >

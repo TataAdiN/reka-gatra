@@ -6,7 +6,9 @@ import {
 import { useDiagramStore } from '../stores/diagram'
 import { useUiStore } from '../stores/ui'
 import { useSchemaCopy } from '../composables/useSchemaCopy'
-import { COLORS, DATA_TYPES, FLOW_SHAPES, LENGTH_TYPES, RELATIONSHIP_TYPES } from '../types/diagram.mjs'
+import {
+  COLORS, DATA_TYPES, FLOW_SHAPES, HEADING_SIZES, LENGTH_TYPES, RELATIONSHIP_TYPES, STICKY_COLORS, SWITCHABLE_SHAPES,
+} from '../types/diagram.mjs'
 import { generateTable } from '../utils/generators.mjs'
 
 const diagram = useDiagramStore()
@@ -17,6 +19,10 @@ const table = computed(() => diagram.selectedTable)
 const shape = computed(() => diagram.selectedShape)
 const rel = computed(() => diagram.selectedRelationship)
 const connector = computed(() => diagram.selectedConnector)
+
+const shapeLabelTitle = computed(
+  () => ({ text: 'Heading', group: 'Frame title', actor: 'Name / role', sticky: 'Note' })[shape.value?.shape] ?? 'Label',
+)
 
 /** Undoable single-field update (for checkboxes / selects / swatches). */
 function set(obj, key, value) {
@@ -178,24 +184,45 @@ const title = computed(() => {
       <!-- ============================================================ SHAPE -->
       <template v-else-if="shape">
         <section class="section">
-          <label class="label">Label</label>
-          <textarea v-model="shape.label" rows="2" class="input resize-none !text-sm" @focus="diagram.checkpoint()" />
+          <label class="label">{{ shapeLabelTitle }}</label>
+          <input v-if="shape.shape === 'text' || shape.shape === 'group' || shape.shape === 'actor'" v-model="shape.label" class="input !text-sm" @focus="diagram.checkpoint()" />
+          <textarea v-else v-model="shape.label" :rows="shape.shape === 'sticky' ? 5 : 2" class="input resize-none !text-sm" @focus="diagram.checkpoint()" />
 
-          <label class="label mt-3">Shape</label>
-          <div class="grid grid-cols-2 gap-1.5">
-            <button
-              v-for="s in FLOW_SHAPES"
-              :key="s.value"
-              class="btn btn-outline"
-              :class="{ '!border-indigo-500 !text-indigo-600 dark:!text-indigo-400': shape.shape === s.value }"
-              @click="set(shape, 'shape', s.value)"
-            >{{ s.label }}</button>
-          </div>
+          <template v-if="shape.shape === 'text' || shape.shape === 'group'">
+            <label class="label mt-3">{{ shape.shape === 'text' ? 'Paragraph' : 'Description' }}</label>
+            <textarea v-model="shape.body" rows="4" class="input resize-none !text-sm" @focus="diagram.checkpoint()" />
+          </template>
 
-          <label class="label mt-3">Color</label>
-          <div class="flex gap-1.5">
+          <template v-if="shape.shape === 'text'">
+            <label class="label mt-3">Heading size</label>
+            <div class="grid grid-cols-4 gap-1.5">
+              <button
+                v-for="h in HEADING_SIZES"
+                :key="h.value"
+                class="btn btn-outline"
+                :class="{ '!border-indigo-500 !text-indigo-600 dark:!text-indigo-400': (shape.headingSize || 'lg') === h.value }"
+                @click="set(shape, 'headingSize', h.value)"
+              >{{ h.label }}</button>
+            </div>
+          </template>
+
+          <template v-if="SWITCHABLE_SHAPES.includes(shape.shape)">
+            <label class="label mt-3">Shape</label>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button
+                v-for="s in FLOW_SHAPES.filter((x) => SWITCHABLE_SHAPES.includes(x.value))"
+                :key="s.value"
+                class="btn btn-outline"
+                :class="{ '!border-indigo-500 !text-indigo-600 dark:!text-indigo-400': shape.shape === s.value }"
+                @click="set(shape, 'shape', s.value)"
+              >{{ s.label }}</button>
+            </div>
+          </template>
+
+          <label class="label mt-3">{{ shape.shape === 'text' ? 'Heading color' : 'Color' }}</label>
+          <div class="flex flex-wrap gap-1.5">
             <button
-              v-for="c in COLORS"
+              v-for="c in shape.shape === 'sticky' ? STICKY_COLORS : COLORS"
               :key="c"
               class="size-6 rounded-full ring-offset-2 transition dark:ring-offset-zinc-900"
               :class="{ 'ring-2 ring-zinc-400': shape.color === c }"
@@ -284,6 +311,9 @@ const title = computed(() => {
             <kbd>Ctrl D</kbd><span>Duplicate selection</span>
             <kbd>Del</kbd><span>Delete selection</span>
             <kbd>T / S</kbd><span>Add table / shape</span>
+            <kbd>U / N</kbd><span>Add person / sticky note</span>
+            <kbd>H / F</kbd><span>Add text block / frame</span>
+            <kbd>Ctrl S</kbd><span>Save to linked file</span>
             <kbd>Esc</kbd><span>Deselect</span>
           </div>
         </section>
